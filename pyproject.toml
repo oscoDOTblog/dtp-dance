@@ -1,0 +1,13 @@
+[tool.uv.workspace]
+members = ["packages/*", "apps/*"]
+
+[dependency-groups]
+dev = ["pytest>=8", "video-core", "flat-color"]
+
+[tool.uv.sources]
+video-core = { workspace = true }
+flat-color = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["packages", "apps"]
+addopts = "--import-mode=importlib"

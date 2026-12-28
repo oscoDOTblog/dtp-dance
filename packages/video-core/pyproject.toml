@@ -1,0 +1,17 @@
+[project]
+name = "video-core"
+version = "0.1.0"
+description = "Shared video code for dtp-dance: reading, shot detection, dancer masks, tracking"
+requires-python = ">=3.12"
+dependencies = [
+  "numpy>=2",
+  "opencv-python>=4.12",
+  "onnxruntime>=1.20",
+  "pillow>=11",
+  # SAM 3 on Apple Silicon. Pinned because we call its predictor directly.
+  "mlx-vlm==0.8.6; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
