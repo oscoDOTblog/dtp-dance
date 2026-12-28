@@ -31,6 +31,15 @@ def test_no_dancers_leaves_only_background():
     assert (draw(image, [], LOOK) == LOOK.background).all()
 
 
+def test_shadow_is_black_and_behind_the_dancer():
+    image, mask = scene()
+    shadow = np.zeros_like(mask)
+    shadow[400:1000, 500:900] = 1
+    result = draw(image, [mask], LOOK, shadow)
+    assert (result[450:950, 750:850] == 0).all()
+    assert (result[420:550, 520:650] == LOOK.dancer).all()
+
+
 def test_auto_black_keeps_gray_clothes_out_of_the_dark_group():
     dark, gray, white = np.full(500, 25), np.full(500, 95), np.full(200, 230)
     assert 25 < auto_black(np.concatenate([dark, gray, white]).astype(np.uint8)) <= 95
