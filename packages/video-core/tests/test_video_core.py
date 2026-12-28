@@ -113,3 +113,14 @@ def test_written_colors_and_length_survive(make_clip, tmp_path):
     assert result.fps == Fraction(30)
     assert len(frames) == 6
     assert np.abs(frames[3].astype(int) - (232, 62, 176)).max() <= 4
+
+
+def test_filled_in_masks_are_never_see_through(make_clip, tmp_path):
+    # Moves far enough between key frames that the masks on either side disagree.
+    clip = make_clip([picture((30 + 25 * i, 50, 30)) for i in range(7)])
+    store, keys = MaskStore(clip, {}, tmp_path / "masks"), [[0, 2, 4, 6]]
+    find_people(clip, store, keys[0], lambda: bright_squares)
+    for _, _, masks in frames_with_masks(read_frames(clip), keys, store, find_dancers(store, keys)):
+        for mask in masks:
+            unsure = ((mask > 0.2) & (mask < 0.8)).astype(np.uint8)
+            assert cv2.erode(unsure, np.ones((5, 5), np.uint8)).sum() == 0

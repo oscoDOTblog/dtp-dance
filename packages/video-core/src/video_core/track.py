@@ -124,20 +124,39 @@ def frames_with_masks(
 
 
 def _between(before, now, after, mask_before, mask_after, t) -> np.ndarray | None:
-    """Move the masks on either side to where the person is now, and blend them."""
+    """Move the masks on either side to where the person is now, and combine them."""
     if mask_before is None or mask_after is None:
         # Seen on one side only: switch halfway.
         near, image = (mask_before, before) if t <= 0.5 else (mask_after, after)
-        return None if near is None else _move(near, image, now)
-    return (1 - t) * _move(mask_before, before, now) + t * _move(mask_after, after, now)
+        return None if near is None else _move(near, image, now)[0]
+    first, first_error = _move(mask_before, before, now)
+    second, second_error = _move(mask_after, after, now)
+    # Where they disagree, trust the side whose picture looks more like this frame, then
+    # settle on in or out. A plain average leaves see-through hands and feet.
+    a, b = (1 - t) / first_error**2, t / second_error**2
+    mixed = cv2.GaussianBlur((a * first + b * second) / (a + b), (0, 0), 1.5)
+    return ((mixed - 0.5) * 4 + 0.5).clip(0, 1)
 
 
-def _move(mask: np.ndarray, source: np.ndarray, target: np.ndarray) -> np.ndarray:
+def _move(mask: np.ndarray, source: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Move a mask along with the picture. Also returns how far off the moved picture is, per pixel."""
     height, width = mask.shape
     scale = min(1.0, 640 / max(height, width))
     small = (round(width * scale), round(height * scale))
-    a, b = (cv2.resize(cv2.cvtColor(i, cv2.COLOR_RGB2GRAY), small, interpolation=cv2.INTER_AREA) for i in (target, source))
-    flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST).calc(a, b, None)
+    a, b = (cv2.resize(i, small, interpolation=cv2.INTER_AREA) for i in (target, source))
+    flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST).calc(
+        cv2.cvtColor(a, cv2.COLOR_RGB2GRAY), cv2.cvtColor(b, cv2.COLOR_RGB2GRAY), None
+    )
+    moved = cv2.remap(b, *_places(flow), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    error = cv2.GaussianBlur(cv2.absdiff(moved, a).astype(np.float32).sum(2), (0, 0), 2.5) + 3
     flow = cv2.resize(flow, (width, height), interpolation=cv2.INTER_LINEAR) / scale
+    return (
+        cv2.remap(mask, *_places(flow), cv2.INTER_LINEAR),
+        cv2.resize(error, (width, height), interpolation=cv2.INTER_LINEAR),
+    )
+
+
+def _places(flow: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    height, width = flow.shape[:2]
     x, y = np.meshgrid(np.arange(width, dtype=np.float32), np.arange(height, dtype=np.float32))
-    return cv2.remap(mask, x + flow[..., 0], y + flow[..., 1], cv2.INTER_LINEAR)
+    return x + flow[..., 0], y + flow[..., 1]

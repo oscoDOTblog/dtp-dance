@@ -45,12 +45,15 @@ def auto_black(brightness: np.ndarray) -> float:
     return float(np.clip(low[np.argmax(score)], 25, 130))
 
 
-def draw(image: np.ndarray, masks: list[np.ndarray], look: Look) -> np.ndarray:
-    """Draw every dancer (a mask from 0 to 1 each) over the flat background."""
+def draw(image: np.ndarray, masks: list[np.ndarray], look: Look, shadow: np.ndarray | None = None) -> np.ndarray:
+    """Draw every dancer over the flat background. Masks and shadow go from 0 to 1."""
     canvas = np.empty_like(image)
     canvas[:] = look.background
     # Sizes below are written for 1080p.
     unit = min(image.shape[:2]) / 1080
+    if shadow is not None and shadow.any():
+        light = 1 - _soft_step(shadow, 0.35, 0.65)
+        canvas = np.rint(canvas * light[..., None]).astype(np.uint8)
     for mask in masks:
         x, y, w, h = cv2.boundingRect((mask > 0.1).astype(np.uint8))
         if not w:

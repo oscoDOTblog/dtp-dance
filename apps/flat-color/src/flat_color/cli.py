@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 from video_core.masks import MaskStore, find_people, key_frames
 from video_core.segment import Fast, Sam3
+from video_core.shadows import ShadowFinder
 from video_core.shots import find_shots
 from video_core.track import Dancer, find_dancers, frames_with_masks, main_dancers
 from video_core.video import Writer, open_clip, read_frames
@@ -62,10 +63,15 @@ def run(args: argparse.Namespace) -> None:
     cv2.imwrite(str(preview), cv2.cvtColor(_preview(store, dancers, chosen), cv2.COLOR_RGB2BGR))
 
     looks = _looks(store, [dancers[i] for i in chosen], len(shots), args)
+    shadows = [None] * len(shots)
+    if args.shadows:
+        with _timed(timings, "Shadows"):
+            shadows = [_shadow_finder(store, shot, frames) for shot, frames in enumerate(keys, 1)]
     with _timed(timings, "Draw"), Writer(output, clip) as writer:
         cast = [dancers[i] for i in chosen]
         for shot, image, masks in frames_with_masks(read_frames(clip), keys, store, cast):
-            writer.write(draw(image, masks, looks[shot]))
+            shadow = shadows[shot](image, masks) if shadows[shot] else None
+            writer.write(draw(image, masks, looks[shot], shadow))
 
     print("\nTime taken")
     for step, seconds in timings.items():
@@ -95,6 +101,15 @@ def _looks(store: MaskStore, cast: list[Dancer], shots: int, args: argparse.Name
         looks.append(Look(background, dancer, cutoff, args.lines))
         print(f"Shot {shot + 1}: black below brightness {cutoff:.0f}")
     return looks
+
+
+def _shadow_finder(store: MaskStore, shot: int, frames: list[int]) -> ShadowFinder | None:
+    finder = ShadowFinder(store, frames)
+    if finder.camera_moves:
+        print(f"Shot {shot}: no shadows, because the camera moves too much to compare frames")
+    elif not finder.has_shadows:
+        print(f"Shot {shot}: no clear shadows found")
+    return finder if finder.has_shadows else None
 
 
 def _brightness(store: MaskStore, dancer: Dancer, frame: int) -> np.ndarray:
@@ -165,6 +180,7 @@ def _parse_args() -> argparse.Namespace:
                         help="hex colors; each shot takes the next pair")  # fmt: skip
     parser.add_argument("--black", type=float, metavar="0-255", help="paint anything darker than this black")
     parser.add_argument("--lines", type=float, default=1.0, metavar="THICKNESS", help="0 turns lines off")
+    parser.add_argument("--shadows", action="store_true", help="draw the shadows dancers cast on the floor")
     parser.add_argument("--every", type=int, default=2, metavar="N",
                         help="run SAM 3 on every Nth frame and fill in the rest (default 2)")  # fmt: skip
     parser.add_argument("--resolution", type=int, default=1008, choices=[672, 1008],
