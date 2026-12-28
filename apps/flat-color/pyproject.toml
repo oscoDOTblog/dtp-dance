@@ -1,0 +1,16 @@
+[project]
+name = "flat-color"
+version = "0.1.0"
+description = "Turn a dance video into flat colors, black shapes and thin lines"
+requires-python = ">=3.12"
+dependencies = ["video-core", "numpy>=2", "opencv-python>=4.12"]
+
+[project.scripts]
+flat-color = "flat_color.cli:main"
+
+[tool.uv.sources]
+video-core = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

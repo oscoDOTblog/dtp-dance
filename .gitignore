@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+.DS_Store
+
+# videos and test outputs stay local
+*.mp4
+*.mov
+*.m4v
+*-dancers.jpg
