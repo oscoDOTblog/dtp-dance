@@ -17,6 +17,15 @@ PALETTE: list[tuple[Color, Color]] = [
 ]
 
 
+# Haze removal: how far to look for something dark and how gradual haze is, as a share of
+# the person's height, and the most to take out (0-255).
+HAZE_REACH = 0.07
+HAZE_SMOOTHNESS = 0.045
+MAX_HAZE = 60
+
+DARK_PEAK = 60  # hair and dark clothes sit below this brightness
+
+
 @dataclass(frozen=True)
 class Look:
     background: Color
@@ -26,13 +35,35 @@ class Look:
 
 
 def auto_black(brightness: np.ndarray) -> float:
-    """Split a dancer into dark, middle and light, and return the top of the dark group.
-
-    Two groups are not enough: white shoes would push grey clothes and skin into the dark one.
-    """
+    """Pick the brightness below which a dancer is painted black."""
     if brightness.size == 0:
         return 0.0
     count = np.bincount(brightness.ravel(), minlength=256).astype(np.float64)
+    cutoff = _end_of_dark_tones(count)
+    return float(np.clip(_darkest_of_three(count) if cutoff is None else cutoff, 25, 130))
+
+
+def _end_of_dark_tones(count: np.ndarray) -> int | None:
+    """Hair and dark clothes make a peak at the dark end. Find where it runs out.
+
+    None if this dancer has no such peak.
+    """
+    smooth = cv2.GaussianBlur(count[None], (0, 0), 4, borderType=cv2.BORDER_CONSTANT).ravel()
+    rising = np.diff(smooth) > 0
+    tops = [i for i in range(1, DARK_PEAK) if rising[i - 1] and not rising[i] and smooth[i] > 0.4 * smooth.max()]
+    if not tops:
+        return None
+    for i in range(tops[-1], 255):
+        if rising[i] or smooth[i] < 0.25 * smooth[tops[-1]]:
+            return i
+    return None
+
+
+def _darkest_of_three(count: np.ndarray) -> int:
+    """Split the tones into dark, middle and light (Otsu), and return the top of the dark group.
+
+    Two groups are not enough: white shoes would push grey clothes and skin into the dark one.
+    """
     below = np.concatenate([[0.0], np.cumsum(count)])
     total = np.concatenate([[0.0], np.cumsum(count * np.arange(256))])
 
@@ -42,7 +73,34 @@ def auto_black(brightness: np.ndarray) -> float:
 
     low, high = np.triu_indices(257, k=1)
     score = spread(np.zeros_like(low), low) + spread(low, high) + spread(high, np.full_like(high, 256))
-    return float(np.clip(low[np.argmax(score)], 25, 130))
+    return int(low[np.argmax(score)])
+
+
+def clear_haze(gray: np.ndarray, person: np.ndarray) -> np.ndarray:
+    """Take out the pale veil that a bright window or lamp lays over part of a person.
+
+    Haze lifts everything under it, the darkest things too. So look for how dark each
+    neighborhood of the person gets, and lower the parts where even that is pale.
+    """
+    height = int(np.ptp(np.nonzero(person.any(1))[0])) + 1 if person.any() else 0
+    step = max(1, height // 150)
+    size = (max(1, gray.shape[1] // step), max(1, gray.shape[0] // step))
+    inside = cv2.resize(person.astype(np.float32), size, interpolation=cv2.INTER_AREA) > 0.9
+    if inside.sum() < 50:
+        return gray.astype(np.float32)
+    small = cv2.resize(cv2.GaussianBlur(gray, (0, 0), step / 3 + 0.3), size, interpolation=cv2.INTER_AREA)
+    tall = height / step
+    reach = 2 * round(HAZE_REACH * tall) + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach))
+    darkest = cv2.erode(np.where(inside, small, 255).astype(np.float32), kernel)
+    # Haze changes gradually, so smooth it, counting only spots on the person.
+    spread = HAZE_SMOOTHNESS * tall
+    darkest = cv2.GaussianBlur(np.where(inside, darkest, 0).astype(np.float32), (0, 0), spread)
+    darkest /= cv2.GaussianBlur(inside.astype(np.float32), (0, 0), spread) + 1e-3
+    # Limited, so that white clothes are not mistaken for haze and turned black.
+    haze = (darkest - np.percentile(darkest[inside], 10)).clip(0, MAX_HAZE)
+    haze = cv2.resize(haze, gray.shape[::-1], interpolation=cv2.INTER_LINEAR)
+    return (gray.astype(np.float32) - haze).clip(0, 255)
 
 
 def draw(image: np.ndarray, masks: list[np.ndarray], look: Look, shadow: np.ndarray | None = None) -> np.ndarray:
@@ -71,9 +129,12 @@ def _draw_one(canvas: np.ndarray, image: np.ndarray, mask: np.ndarray, look: Loo
     shape = _snap_to_edges(mask, gray, round(6 * unit) + 1)
     shape = _soft_step(cv2.GaussianBlur(shape, (0, 0), 1.6 * unit + 0.4), 0.35, 0.65)
 
+    smooth = clear_haze(smooth, mask > 0.5)
     dark = _drop_specks((smooth < look.black_below) & (shape > 0.5), round(250 * unit**2))
     ink = _soft_step(cv2.GaussianBlur(dark.astype(np.float32), (0, 0), 1.6 * unit + 0.4), 0.35, 0.65)
     if look.lines > 0:
+        # Light lines inside black areas, so arms and folds still read.
+        ink *= 1 - _lines(255 - smooth, (ink * shape), look.lines * unit)
         ink = np.maximum(ink, _lines(smooth, shape, look.lines * unit))
         ink = np.maximum(ink, _outline(shape, look.lines * unit))
 

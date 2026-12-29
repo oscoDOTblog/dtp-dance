@@ -16,7 +16,8 @@ from video_core.shots import find_shots
 from video_core.track import Dancer, find_dancers, frames_with_masks, main_dancers
 from video_core.video import Writer, open_clip, read_frames
 
-from .style import PALETTE, Color, Look, auto_black, draw
+from .cast import CastShadow
+from .style import PALETTE, Color, Look, auto_black, clear_haze, draw
 
 
 def main() -> None:
@@ -69,9 +70,14 @@ def run(args: argparse.Namespace) -> None:
             shadows = [_shadow_finder(store, shot, frames) for shot, frames in enumerate(keys, 1)]
     with _timed(timings, "Draw"), Writer(output, clip) as writer:
         cast = [dancers[i] for i in chosen]
-        for shot, image, masks in frames_with_masks(read_frames(clip), keys, store, cast):
-            shadow = shadows[shot](image, masks) if shadows[shot] else None
-            writer.write(draw(image, masks, looks[shot], shadow))
+        casters = [CastShadow(store, d, float(clip.fps)) for d in cast] if args.fake_shadows else []
+        played = frames_with_masks(read_frames(clip), keys, store, cast)
+        for number, (shot, image, masks) in enumerate(played):
+            people = list(masks.values())
+            shadow = shadows[shot](image, people) if shadows[shot] else None
+            if casters and masks:
+                shadow = np.max([casters[i](mask, number) for i, mask in masks.items()], axis=0)
+            writer.write(draw(image, people, looks[shot], shadow))
 
     print("\nTime taken")
     for step, seconds in timings.items():
@@ -106,15 +112,16 @@ def _looks(store: MaskStore, cast: list[Dancer], shots: int, args: argparse.Name
 def _shadow_finder(store: MaskStore, shot: int, frames: list[int]) -> ShadowFinder | None:
     finder = ShadowFinder(store, frames)
     if finder.camera_moves:
-        print(f"Shot {shot}: no shadows, because the camera moves too much to compare frames")
+        print(f"Shot {shot}: no shadows, because the camera moves too much. Try --fake-shadows")
     elif not finder.has_shadows:
-        print(f"Shot {shot}: no clear shadows found")
+        print(f"Shot {shot}: no clear shadows found. Try --fake-shadows")
     return finder if finder.has_shadows else None
 
 
 def _brightness(store: MaskStore, dancer: Dancer, frame: int) -> np.ndarray:
     gray = cv2.cvtColor(store.thumbnail(frame), cv2.COLOR_RGB2GRAY)
-    return gray[_small_mask(store, dancer, frame, gray.shape)]
+    person = _small_mask(store, dancer, frame, gray.shape)
+    return clear_haze(gray, person)[person].astype(np.uint8)
 
 
 def _small_mask(store: MaskStore, dancer: Dancer, frame: int, shape: tuple[int, int]) -> np.ndarray:
@@ -180,7 +187,9 @@ def _parse_args() -> argparse.Namespace:
                         help="hex colors; each shot takes the next pair")  # fmt: skip
     parser.add_argument("--black", type=float, metavar="0-255", help="paint anything darker than this black")
     parser.add_argument("--lines", type=float, default=1.0, metavar="THICKNESS", help="0 turns lines off")
-    parser.add_argument("--shadows", action="store_true", help="draw the shadows dancers cast on the floor")
+    shadows = parser.add_mutually_exclusive_group()
+    shadows.add_argument("--shadows", action="store_true", help="draw the real shadows on the floor")
+    shadows.add_argument("--fake-shadows", action="store_true", help="invent a shadow from each dancer's shape")
     parser.add_argument("--every", type=int, default=2, metavar="N",
                         help="run SAM 3 on every Nth frame and fill in the rest (default 2)")  # fmt: skip
     parser.add_argument("--resolution", type=int, default=1008, choices=[672, 1008],
