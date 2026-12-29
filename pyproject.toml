@@ -2,7 +2,7 @@
 members = ["packages/*", "apps/*"]
 
 [dependency-groups]
-dev = ["pytest>=8", "video-core", "flat-color"]
+dev = ["pytest>=8", "httpx>=0.27", "video-core", "flat-color"]
 
 [tool.uv.sources]
 video-core = { workspace = true }

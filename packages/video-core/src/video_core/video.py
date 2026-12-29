@@ -87,6 +87,33 @@ def read_frames(clip: Clip) -> Iterator[np.ndarray]:
         process.wait()
 
 
+def video_length(path: Path) -> float:
+    """Length in seconds."""
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True,
+    )  # fmt: skip
+    try:
+        return float(probe.stdout)
+    except ValueError:
+        raise ValueError(f"Can't tell how long {path.name} is") from None
+
+
+def save_stills(clip: Clip, folder: Path, short_side: int) -> None:
+    """Save every frame as a smaller JPEG: 000000.jpg, 000001.jpg..."""
+    folder.mkdir(parents=True, exist_ok=True)
+    scale = min(1.0, short_side / min(clip.width, clip.height))
+    width, height = (round(side * scale / 2) * 2 for side in (clip.width, clip.height))
+    done = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", *clip._input_args(), "-map", "0:v:0",
+         "-vf", f"fps={clip.fps},scale={width}:{height}:flags=area",
+         "-q:v", "2", "-start_number", "0", str(folder / "%06d.jpg")],
+        capture_output=True, text=True,
+    )  # fmt: skip
+    if done.returncode:
+        raise RuntimeError(f"ffmpeg could not read the video: {done.stderr.strip()}")
+
+
 class Writer:
     """Write RGB frames to an H.264 mp4, with the clip's original audio."""
 

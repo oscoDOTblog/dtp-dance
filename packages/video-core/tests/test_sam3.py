@@ -58,3 +58,22 @@ def test_masks_match_the_frame(tiny_model, monkeypatch):
 
     find = segment.Sam3(resolution=672, threshold=0.999999)
     assert find(np.zeros((90, 160, 3), np.uint8)) == []
+
+
+def test_works_again_and_again_from_a_background_thread(tiny_model, monkeypatch):
+    """The web app loads and runs the model on one worker thread, once per clip."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from mlx_vlm.models.sam3.processing_sam3 import Sam3Processor
+    from video_core import segment
+
+    ids = {"input_ids": np.ones((1, 32), np.int32), "attention_mask": np.ones((1, 32), np.int32)}
+    monkeypatch.setattr(Sam3Processor, "tokenizer", staticmethod(lambda *_, **__: ids))
+    monkeypatch.setattr(segment.Sam3, "MODEL", str(tiny_model))
+
+    def look():
+        return segment.Sam3(resolution=672, threshold=0.999999)(np.zeros((90, 160, 3), np.uint8))
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        assert worker.submit(look).result() == []
+        assert worker.submit(look).result() == []

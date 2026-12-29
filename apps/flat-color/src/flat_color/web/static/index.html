@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>flat-color</title>
+    <link rel="icon" href="data:," />
+    <link rel="preload" href="archivo.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body data-screen="loading">
+    <main class="stage">
+      <section class="start" data-for="start">
+        <div class="words">
+          <h1>Drop a dance<br />video here</h1>
+          <div class="cast" aria-hidden="true">Drop a dance<br />video here</div>
+        </div>
+        <div class="choose">
+          <label class="button">
+            Choose a video
+            <input type="file" id="file" accept="video/*,.mov,.mp4,.m4v" />
+          </label>
+          <p id="start-note">It stays on this computer.</p>
+        </div>
+      </section>
+
+      <video id="source" data-for="trim" playsinline muted></video>
+      <img id="found" data-for="finding" alt="The frame being looked at, with the dancers it found" />
+      <div class="frame" data-for="edit">
+        <div class="crop"><img id="picture" alt="" draggable="false" /></div>
+      </div>
+      <video id="finished" data-for="done" controls playsinline></video>
+
+      <div class="transport" data-for="edit">
+        <button id="play" class="round" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z" /></svg></button>
+        <div class="track">
+          <div id="cuts"></div>
+          <input type="range" id="scrub" min="0" value="0" step="1" aria-label="Frame" />
+        </div>
+        <output id="clock"></output>
+      </div>
+    </main>
+
+    <aside class="panel">
+      <header>
+        <strong id="name"></strong>
+        <button id="another" class="text">Change video</button>
+      </header>
+
+      <section data-for="trim">
+        <h2>Pick the part to use</h2>
+        <p id="range-text"></p>
+        <div class="double">
+          <div class="chosen"></div>
+          <input type="range" id="trim-start" min="0" step="0.1" aria-label="Start" />
+          <input type="range" id="trim-end" min="0" step="0.1" aria-label="End" />
+        </div>
+        <button id="loop" class="text">Play this part</button>
+
+        <fieldset class="models">
+          <legend>How to find the dancers</legend>
+          <label><input type="radio" name="model" value="sam3" /><span><b>Best</b> SAM 3. Cleaner cutouts, and tells dancers apart. Takes minutes.</span></label>
+          <label><input type="radio" name="model" value="fast" /><span><b>Quick</b> Rougher edges. Dancers who touch count as one.</span></label>
+        </fieldset>
+        <button id="find" class="button wide">Find dancers</button>
+        <p class="hint" id="find-hint"></p>
+      </section>
+
+      <section data-for="finding">
+        <h2 id="step"></h2>
+        <progress id="find-progress"></progress>
+        <p id="find-count"></p>
+        <button class="text stop">Stop</button>
+        <p class="hint">Finished frames are saved. If you stop, you can carry on later from the same spot.</p>
+      </section>
+
+      <div class="controls" data-for="edit">
+        <section>
+          <h2>Dancers</h2>
+          <div id="dancers" class="chips"></div>
+          <button id="view" class="text" aria-pressed="false">Pick them in the video</button>
+        </section>
+
+        <section>
+          <h2 id="color-title">Colors</h2>
+          <div id="presets" class="presets"></div>
+          <div class="pickers">
+            <label>Background <input type="color" id="background" /></label>
+            <label>Dancer <input type="color" id="dancer" /></label>
+          </div>
+          <button id="all-shots" class="text">Use for every shot</button>
+        </section>
+
+        <section>
+          <label class="slider"><span>Black areas</span><input type="range" id="black" min="-50" max="50" step="1" /><span class="ends"><span>Less</span><span>More</span></span></label>
+          <label class="slider"><span>Lines</span><input type="range" id="lines" min="0" max="3" step="0.1" /><span class="ends"><span>None</span><span>Thick</span></span></label>
+        </section>
+
+        <section>
+          <h2 id="shadow-title">Shadow</h2>
+          <div class="segments" role="radiogroup" aria-labelledby="shadow-title">
+            <label><input type="radio" name="shadows" value="off" /><span>None</span></label>
+            <label><input type="radio" name="shadows" value="real" /><span>Real</span></label>
+            <label><input type="radio" name="shadows" value="fake" /><span>Made up</span></label>
+          </div>
+          <p class="hint" id="shadow-note"></p>
+        </section>
+
+        <footer>
+          <div id="exporting" hidden>
+            <progress id="export-progress"></progress>
+            <p id="export-count"></p>
+            <button class="text stop">Stop</button>
+          </div>
+          <button id="export" class="button wide">Export video</button>
+          <button id="retrim" class="text">Pick a different part</button>
+        </footer>
+      </div>
+
+      <section data-for="done">
+        <h2>Exported</h2>
+        <p id="where"></p>
+        <button id="reveal" class="button wide">Show in Finder</button>
+        <button id="keep-editing" class="text">Keep editing</button>
+      </section>
+
+      <p id="error" role="alert" hidden></p>
+    </aside>
+  </body>
+</html>

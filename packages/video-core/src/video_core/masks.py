@@ -20,6 +20,9 @@ from .video import Clip, read_frames
 
 THUMBNAIL_WIDTH = 480
 
+# Called after each frame with: frames done, frames to do, seconds so far, frame number.
+Progress = Callable[[int, int, float, int], None]
+
 
 class MaskStore:
     def __init__(self, clip: Clip, settings: dict, root: Path = CACHE_DIR / "masks"):
@@ -76,26 +79,45 @@ def find_people(
     store: MaskStore,
     frames: list[int],
     load: Callable[[], Segmenter],
+    report: Progress | None = None,
 ) -> int:
-    """Run the model on every listed frame that has no saved result. Returns how many it ran."""
+    """Run the model on every listed frame that has no saved result. Returns how many it ran.
+
+    To stop early, raise from `report`. Finished frames stay saved.
+    """
     todo = {frame for frame in frames if not store.has(frame)}
     if not todo:
         return 0
     segmenter = load()
-    done, last_report, started = 0, 0.0, time.perf_counter()
-    for number, image in enumerate(read_frames(clip)):
-        if number not in todo:
-            continue
-        store.save(number, image, segmenter(image))
-        done += 1
-        elapsed = time.perf_counter() - started
-        if done == 1 or done == len(todo) or elapsed - last_report >= 10:
-            last_report = elapsed
-            left = elapsed / done * (len(todo) - done)
-            print(f"  {done}/{len(todo)} frames, {elapsed / done:.2f}s each, about {_clock(left)} left", flush=True)
-        if done == len(todo):
-            break
+    done, started = 0, time.perf_counter()
+    frames_read = read_frames(clip)
+    try:
+        for number, image in enumerate(frames_read):
+            if number not in todo:
+                continue
+            store.save(number, image, segmenter(image))
+            done += 1
+            if report:
+                report(done, len(todo), time.perf_counter() - started, number)
+            if done == len(todo):
+                break
+    finally:
+        frames_read.close()
     return done
+
+
+def print_progress() -> Progress:
+    """Print a line for the first frame, the last, and about every ten seconds."""
+    last = 0.0
+
+    def report(done: int, total: int, elapsed: float, _frame: int) -> None:
+        nonlocal last
+        if done == 1 or done == total or elapsed - last >= 10:
+            last = elapsed
+            each = elapsed / done
+            print(f"  {done}/{total} frames, {each:.2f}s each, about {_clock(each * (total - done))} left", flush=True)
+
+    return report
 
 
 def _clock(seconds: float) -> str:

@@ -9,15 +9,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from video_core.masks import MaskStore, find_people, key_frames
-from video_core.segment import Fast, Sam3
-from video_core.shadows import ShadowFinder
-from video_core.shots import find_shots
-from video_core.track import Dancer, find_dancers, frames_with_masks, main_dancers
-from video_core.video import Writer, open_clip, read_frames
+from video_core.masks import print_progress
+from video_core.video import open_clip
 
-from .cast import CastShadow
-from .style import PALETTE, Color, Look, auto_black, clear_haze, draw
+from .project import Project, Settings
+from .style import PALETTE, Color
 
 
 def main() -> None:
@@ -40,44 +36,30 @@ def run(args: argparse.Namespace) -> None:
         raise ValueError("The output would replace the original video. Pick another name with -o.")
     print(f"{clip.path.name}: {clip.width}x{clip.height} at {float(clip.fps):g} fps")
 
+    project = Project(clip, args.fast, args.every, args.resolution)
     with _timed(timings, "Find cuts"):
-        shots = find_shots(read_frames(clip))
-    if not shots:
-        raise ValueError("No frames to read. Check --start and --duration.")
-
-    # The fast model remembers earlier frames, so it needs all of them.
-    every = 1 if args.fast else args.every
-    settings = {"model": "fast"} if args.fast else {"model": Sam3.MODEL, "resolution": args.resolution, "every": every}
-    store = MaskStore(clip, settings)
-    keys = key_frames(shots, every)
+        project.find_shots()
     with _timed(timings, "Find people"):
         print(f"Finding people ({'fast model' if args.fast else 'SAM 3'})")
-        load = Fast if args.fast else lambda: Sam3(args.resolution)
-        if not find_people(clip, store, [k for shot in keys for k in shot], load):
+        if not project.find_dancers(print_progress()):
             print("  Using saved results from an earlier run")
 
-    dancers = find_dancers(store, keys)
-    if not dancers:
-        raise ValueError("No people found in this clip.")
-    chosen = _choose(dancers, args.keep)
+    settings = Settings(
+        keep=_keep(args.keep, len(project.dancers)),
+        palette=tuple(args.palette or PALETTE),
+        black=args.black,
+        lines=args.lines,
+        shadows="real" if args.shadows else "fake" if args.fake_shadows else "off",
+    )
     preview = output.with_name(f"{output.stem}-dancers.jpg")
-    cv2.imwrite(str(preview), cv2.cvtColor(_preview(store, dancers, chosen), cv2.COLOR_RGB2BGR))
-
-    looks = _looks(store, [dancers[i] for i in chosen], len(shots), args)
-    shadows = [None] * len(shots)
-    if args.shadows:
-        with _timed(timings, "Shadows"):
-            shadows = [_shadow_finder(store, shot, frames) for shot, frames in enumerate(keys, 1)]
-    with _timed(timings, "Draw"), Writer(output, clip) as writer:
-        cast = [dancers[i] for i in chosen]
-        casters = [CastShadow(store, d, float(clip.fps)) for d in cast] if args.fake_shadows else []
-        played = frames_with_masks(read_frames(clip), keys, store, cast)
-        for number, (shot, image, masks) in enumerate(played):
-            people = list(masks.values())
-            shadow = shadows[shot](image, people) if shadows[shot] else None
-            if casters and masks:
-                shadow = np.max([casters[i](mask, number) for i, mask in masks.items()], axis=0)
-            writer.write(draw(image, people, looks[shot], shadow))
+    cv2.imwrite(str(preview), cv2.cvtColor(_preview(project, project.kept(settings)), cv2.COLOR_RGB2BGR))
+    with _timed(timings, "Shadows"):
+        for shot, look in enumerate(project.looks(settings)):
+            print(f"Shot {shot + 1}: black below brightness {look.black_below:.0f}")
+            if problem := project.shadow_problem(shot, settings):
+                print(f"Shot {shot + 1}: no shadows, {problem}. Try --fake-shadows")
+    with _timed(timings, "Draw"):
+        project.render(output, settings)
 
     print("\nTime taken")
     for step, seconds in timings.items():
@@ -85,63 +67,28 @@ def run(args: argparse.Namespace) -> None:
     print(f"\nVideo:   {output}\nDancers: {preview}")
 
 
-def _choose(dancers: list[Dancer], keep: list[int] | None) -> list[int]:
-    if keep is None:
-        return main_dancers(dancers)
-    unknown = [n for n in keep if not 1 <= n <= len(dancers)]
+def _keep(numbers: list[int] | None, count: int) -> tuple[int, ...] | None:
+    if numbers is None:
+        return None
+    unknown = [n for n in numbers if not 1 <= n <= count]
     if unknown:
-        raise ValueError(f"No dancer number {unknown[0]}. This clip has 1 to {len(dancers)}.")
-    return [n - 1 for n in keep]
+        raise ValueError(f"No dancer number {unknown[0]}. This clip has 1 to {count}.")
+    return tuple(n - 1 for n in numbers)
 
 
-def _looks(store: MaskStore, cast: list[Dancer], shots: int, args: argparse.Namespace) -> list[Look]:
-    """One look per shot. A fixed cutoff for the whole shot keeps black areas from flickering."""
-    palette = args.palette or PALETTE
-    looks = []
-    for shot in range(shots):
-        cutoff = args.black
-        if cutoff is None:
-            pixels = [_brightness(store, d, f) for d in cast if d.shot == shot for f in list(d.labels)[::5]]
-            cutoff = auto_black(np.concatenate(pixels)) if pixels else 0.0
-        background, dancer = palette[shot % len(palette)]
-        looks.append(Look(background, dancer, cutoff, args.lines))
-        print(f"Shot {shot + 1}: black below brightness {cutoff:.0f}")
-    return looks
-
-
-def _shadow_finder(store: MaskStore, shot: int, frames: list[int]) -> ShadowFinder | None:
-    finder = ShadowFinder(store, frames)
-    if finder.camera_moves:
-        print(f"Shot {shot}: no shadows, because the camera moves too much. Try --fake-shadows")
-    elif not finder.has_shadows:
-        print(f"Shot {shot}: no clear shadows found. Try --fake-shadows")
-    return finder if finder.has_shadows else None
-
-
-def _brightness(store: MaskStore, dancer: Dancer, frame: int) -> np.ndarray:
-    gray = cv2.cvtColor(store.thumbnail(frame), cv2.COLOR_RGB2GRAY)
-    person = _small_mask(store, dancer, frame, gray.shape)
-    return clear_haze(gray, person)[person].astype(np.uint8)
-
-
-def _small_mask(store: MaskStore, dancer: Dancer, frame: int, shape: tuple[int, int]) -> np.ndarray:
-    mask = (store.labels(frame) == dancer.labels[frame]).astype(np.uint8)
-    return cv2.resize(mask, shape[::-1], interpolation=cv2.INTER_NEAREST).astype(bool)
-
-
-def _preview(store: MaskStore, dancers: list[Dancer], chosen: list[int]) -> np.ndarray:
+def _preview(project: Project, chosen: tuple[int, ...]) -> np.ndarray:
     """One picture per shot, with everyone numbered. Green is kept, gray is left out."""
-    rows = []
+    rows, dancers = [], project.dancers
     for shot in sorted({d.shot for d in dancers}):
         cast = [(i, d) for i, d in enumerate(dancers) if d.shot == shot]
         frames = {f for _, d in cast for f in d.labels}
         best = max(sorted(frames), key=lambda f: sum(f in d.labels for _, d in cast))
-        image = store.thumbnail(best)
+        image = project.store.thumbnail(best)
         for i, dancer in cast:
             if best not in dancer.labels:
                 continue
             color = (40, 200, 80) if i in chosen else (130, 130, 130)
-            mask = _small_mask(store, dancer, best, image.shape[:2])
+            mask = project.small_mask(dancer, best, image.shape[:2])
             image[mask] = (image[mask] * 0.5 + np.float32(color) * 0.5).astype(np.uint8)
             x, y, w, _ = cv2.boundingRect(mask.astype(np.uint8))
             for ink, width in (((0, 0, 0), 6), ((255, 255, 255), 2)):

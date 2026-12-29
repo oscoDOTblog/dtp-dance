@@ -4,7 +4,7 @@ Apps for dance videos.
 
 | Folder | What it is |
 |---|---|
-| `apps/flat-color` | Turns a dance video into flat colors, black shapes and thin lines |
+| `apps/flat-color` | Turns a dance video into flat colors, black shapes and thin lines. A browser app and a command |
 | `packages/video-core` | Shared code: reading video, finding cuts, finding and following dancers |
 
 Everything runs on your computer. There are no API keys or per-video costs.
@@ -16,7 +16,25 @@ brew install ffmpeg uv
 uv sync
 ```
 
-## flat-color
+## flat-color in your browser
+
+```sh
+uv run flat-color-web
+```
+
+This opens a page where you drop in a video, pick the part to use, find the dancers, and change
+colors, black areas, lines and shadows while you watch. Exports go to `~/Movies/dtp-dance`.
+Press Ctrl+C in the terminal to quit.
+
+To open a video straight away, and reuse dancers the command found for the same part of it:
+
+```sh
+uv run flat-color-web ~/Movies/dance.mov
+```
+
+It only answers to this computer. Videos you drop in are copied to `~/.cache/dtp-dance`.
+
+## flat-color as a command
 
 Try the quick model first, on a few seconds of video:
 
@@ -69,9 +87,10 @@ Saved results are in `~/.cache/dtp-dance` and are safe to delete.
 uv run pytest
 ```
 
-## Model licenses
+## Licenses
 
-The models are downloaded when first used and are not part of this repo.
+The models are downloaded when first used and are not part of this repo. The browser app's typeface,
+[Archivo](https://github.com/Omnibus-Type/Archivo), is included under the SIL Open Font License.
 
 - SAM 3: Meta's [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE)
 - `--fast`: [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting), GPL-3.0

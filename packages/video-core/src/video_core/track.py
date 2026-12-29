@@ -1,6 +1,6 @@
 """Follow each person from frame to frame, and fill in the frames the model skipped."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 import cv2
@@ -125,6 +125,39 @@ def frames_with_masks(
                 yield shot, images[step], {i: m for i, m in zip(places, between) if m is not None}
             image, masks = images[-1], next_masks
             yield shot, image, {i: m for i, m in zip(places, masks) if m is not None}
+
+
+def masks_at(
+    frame: int,
+    image_at: Callable[[int], np.ndarray],
+    keys: list[list[int]],
+    store: MaskStore,
+    dancers: list[Dancer],
+) -> dict[int, np.ndarray]:
+    """The masks for one frame anywhere in the clip, at the size of the images given."""
+    shot = next(i for i, frames in enumerate(keys) if frames[0] <= frame <= frames[-1])
+    before = max(k for k in keys[shot] if k <= frame)
+    after = min(k for k in keys[shot] if k >= frame)
+    size = image_at(frame).shape[1::-1]
+
+    def at(key: int, labels: np.ndarray, dancer: Dancer) -> np.ndarray | None:
+        if key not in dancer.labels:
+            return None
+        return cv2.resize((labels == dancer.labels[key]).astype(np.float32), size, interpolation=cv2.INTER_AREA)
+
+    first = store.labels(before)
+    second = first if after == before else store.labels(after)
+    result = {}
+    for i, dancer in enumerate(dancers):
+        if dancer.shot != shot:
+            continue
+        mask = at(before, first, dancer)
+        if after != before:
+            t = (frame - before) / (after - before)
+            mask = _between(image_at(before), image_at(frame), image_at(after), mask, at(after, second, dancer), t)
+        if mask is not None and mask.max() > 0.5:
+            result[i] = mask
+    return result
 
 
 def _between(before, now, after, mask_before, mask_after, t) -> np.ndarray | None:
