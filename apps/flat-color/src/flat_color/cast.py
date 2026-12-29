@@ -29,7 +29,7 @@ class CastShadow:
         for i, time in enumerate(times):
             # The same number of frames either side, or the ends of a clip would drift.
             reach = min(i, len(times) - 1 - i, int((np.abs(times - time) <= SMOOTH_SECONDS).sum()) // 2)
-            self._floor.append(soles[i - reach : i + reach + 1].mean())
+            self._floor.append(soles[i - reach : i + reach + 1].mean() / height)
 
         # Fall toward the side with more room, and behind the dancer if there is none in front.
         self._side = 1 if np.median(x + w / 2) < width / 2 else -1
@@ -37,7 +37,8 @@ class CastShadow:
         self._down = 1 if room > 0.6 * LENGTH * tall else -1
 
     def __call__(self, mask: np.ndarray, frame: int) -> np.ndarray:
-        floor = float(np.interp(frame, self._frames, self._floor))
+        # Kept as a share of the height, so it also fits smaller previews.
+        floor = float(np.interp(frame, self._frames, self._floor)) * mask.shape[0]
         lean, drop = self._side * LEAN, self._down * LENGTH
         flatten = np.float32([[1, -lean, lean * floor], [0, -drop, floor * (1 + drop)]])
         return cv2.warpAffine(mask, flatten, mask.shape[::-1], flags=cv2.INTER_LINEAR)
