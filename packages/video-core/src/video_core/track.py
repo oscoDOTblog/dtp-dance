@@ -93,10 +93,14 @@ def frames_with_masks(
     keys: list[list[int]],
     store: MaskStore,
     dancers: list[Dancer],
-) -> Iterator[tuple[int, np.ndarray, list[np.ndarray]]]:
-    """Yield (shot, frame, masks) for every frame. Masks are float32, from 0 to 1."""
+) -> Iterator[tuple[int, np.ndarray, dict[int, np.ndarray]]]:
+    """Yield (shot, frame, masks) for every frame.
+
+    Masks are float32, from 0 to 1, under each dancer's place in the list.
+    """
     for shot, shot_keys in enumerate(keys):
-        cast = [d for d in dancers if d.shot == shot]
+        places = [i for i, d in enumerate(dancers) if d.shot == shot]
+        cast = [dancers[i] for i in places]
 
         def masks_at(frame: int) -> list[np.ndarray | None]:
             labels = store.labels(frame)
@@ -106,7 +110,7 @@ def frames_with_masks(
         if image is None:
             return
         masks = masks_at(shot_keys[0])
-        yield shot, image, [m for m in masks if m is not None]
+        yield shot, image, {i: m for i, m in zip(places, masks) if m is not None}
 
         for a, b in zip(shot_keys, shot_keys[1:]):
             images = [image, *(f for _, f in zip(range(b - a), frames))]
@@ -118,9 +122,9 @@ def frames_with_masks(
                     _between(images[0], images[step], images[-1], m, n, step / (b - a))
                     for m, n in zip(masks, next_masks)
                 ]
-                yield shot, images[step], [m for m in between if m is not None]
+                yield shot, images[step], {i: m for i, m in zip(places, between) if m is not None}
             image, masks = images[-1], next_masks
-            yield shot, image, [m for m in masks if m is not None]
+            yield shot, image, {i: m for i, m in zip(places, masks) if m is not None}
 
 
 def _between(before, now, after, mask_before, mask_after, t) -> np.ndarray | None:

@@ -3,7 +3,7 @@ import argparse
 import numpy as np
 import pytest
 from flat_color.cli import _palette
-from flat_color.style import Look, auto_black, draw
+from flat_color.style import Look, auto_black, clear_haze, draw
 
 LOOK = Look(background=(232, 62, 176), dancer=(116, 48, 168), black_below=80)
 
@@ -55,3 +55,39 @@ def test_palette_text():
     for bad in ("ff0000", "ff0000:zzzzzz", "a:b:c"):
         with pytest.raises(argparse.ArgumentTypeError):
             _palette(bad)
+
+
+def hazy_person(haze):
+    """Someone in dark clothes with a light face, and haze over the upper half."""
+    gray = np.full((600, 300), 200, np.float32)
+    person = np.zeros((600, 300), bool)
+    person[50:550, 100:200] = True
+    gray[person] = 40
+    gray[90:120, 130:170] = 120
+    gray[:, :] += haze * np.clip((330 - np.arange(600)) / 60, 0, 1)[:, None]
+    return gray, person
+
+
+def test_haze_no_longer_splits_dark_clothes_in_two():
+    gray, person = hazy_person(haze=45)
+    clear = clear_haze(gray, person)
+    assert abs(clear[200:260, 120:180].mean() - clear[450:500, 120:180].mean()) < 12
+    assert clear[100:110, 140:160].mean() > clear[200:260, 120:180].mean() + 50
+
+
+def test_a_clear_picture_is_left_alone():
+    gray, person = hazy_person(haze=0)
+    assert np.abs(clear_haze(gray, person) - gray)[person].max() < 3
+
+
+def test_all_white_clothes_are_not_turned_black():
+    gray, person = hazy_person(haze=0)
+    gray[50:300, 100:200] = 220
+    assert clear_haze(gray, person)[80:250, 120:180].min() > 130
+
+
+def test_auto_black_stops_where_the_dark_tones_run_out():
+    rng = np.random.default_rng(0)
+    clothes, skin = rng.normal(40, 7, 9000), rng.normal(110, 15, 2000)
+    cutoff = auto_black(np.concatenate([clothes, skin]).clip(0, 255).astype(np.uint8))
+    assert 50 < cutoff < 75
